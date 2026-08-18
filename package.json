@@ -1,0 +1,20 @@
+{
+  "name": "ubber-discord-all-in-one-bot",
+  "version": "1.0.0",
+  "description": "All-in-one Discord server management bot with moderation, automod, tickets, roles, logging, and utility commands.",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "deploy": "node src/deploy-commands.js",
+    "lint": "node --check src/index.js && node --check src/commands.js && node --check src/command-catalog.js && node --check src/deploy-commands.js"
+  },
+  "keywords": ["discord", "bot", "moderation", "tickets", "roles"],
+  "license": "MIT",
+  "dependencies": {
+    "@discordjs/rest": "^2.4.0",
+    "discord-api-types": "^0.37.100",
+    "discord.js": "^14.16.3",
+    "dotenv": "^16.4.5"
+  }
+}
