@@ -57,18 +57,56 @@ async function getTargetMember(interaction) {
 }
 
 
+async function findOpenTicket(guild, userId) {
+  return guild.channels.cache.find((channel) =>
+    channel.type === ChannelType.GuildText && channel.topic?.includes(`ticket-owner:${userId}`)
+  );
+}
+
+function buildTicketOverwrites(guild, userId) {
+  const overwrites = [
+    { id: guild.roles.everyone, deny: [PermissionsBitField.Flags.ViewChannel] },
+    { id: userId, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory] }
+  ];
+
+  if (process.env.STAFF_ROLE_ID) {
+    overwrites.push({
+      id: process.env.STAFF_ROLE_ID,
+      allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages, PermissionsBitField.Flags.ReadMessageHistory, PermissionsBitField.Flags.ManageChannels]
+    });
+  }
+
+  return overwrites;
+}
+
+function buildTicketCloseRow() {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('close_ticket')
+      .setLabel('Close ticket')
+      .setStyle(ButtonStyle.Danger)
+  );
+}
+
 async function createTicketChannel(interaction, topic = 'Support request') {
+  const existingTicket = await findOpenTicket(interaction.guild, interaction.user.id);
+  if (existingTicket) return existingTicket;
+
   const safeUsername = interaction.user.username.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40) || 'member';
-  return interaction.guild.channels.create({
+  const channel = await interaction.guild.channels.create({
     name: `ticket-${safeUsername}`,
     type: ChannelType.GuildText,
     parent: process.env.TICKET_CATEGORY_ID || null,
-    topic: `Ticket for ${interaction.user.tag}: ${topic}`,
-    permissionOverwrites: [
-      { id: interaction.guild.roles.everyone, deny: [PermissionsBitField.Flags.ViewChannel] },
-      { id: interaction.user.id, allow: [PermissionsBitField.Flags.ViewChannel, PermissionsBitField.Flags.SendMessages] }
-    ]
+    topic: `ticket-owner:${interaction.user.id}; user:${interaction.user.tag}; topic:${topic}`,
+    permissionOverwrites: buildTicketOverwrites(interaction.guild, interaction.user.id)
   });
+
+  await channel.send({
+    content: `${interaction.user}, thanks for opening a ticket. Staff will be with you soon. Use ${textCommandPrefix}close or the button below when finished.`,
+    components: [buildTicketCloseRow()]
+  });
+
+  return channel;
 }
 
 
@@ -193,21 +231,22 @@ async function handleTextCommand(message, parsed) {
     return true;
   }
 
-  if (name === 'ticket-panel') {
+  if (name === 'ticket-panel' || (name === 'ticket' && args[0] === 'panel')) {
     if (!hasTextPermission(message, PermissionsBitField.Flags.ManageChannels)) return message.reply('You need Manage Channels permission.');
-    const channel = await resolveTextChannel(message, args[0]);
-    const panelParts = args.slice(1).join(' ').split('|').map((part) => part.trim());
+    const panelArgs = name === 'ticket' ? args.slice(1) : args;
+    const channel = await resolveTextChannel(message, panelArgs[0]);
+    const panelParts = panelArgs.slice(1).join(' ').split('|').map((part) => part.trim());
     const [title, description, buttonLabel] = panelParts;
-    if (!channel || !title || !description) return message.reply(`Usage: ${textCommandPrefix}ticket-panel #channel <title> | <description> | [button label]`);
+    if (!channel || !title || !description) return message.reply(`Usage: ${textCommandPrefix}ticket panel #channel <title> | <description> | [button label]`);
     await postTicketPanel(channel, title, description, buttonLabel || 'Open ticket');
     await message.reply(`Ticket panel posted in ${channel}.`);
     return true;
   }
 
-  if (name === 'ticket') {
-    const channel = await createTicketChannel({ guild: message.guild, user: message.author }, args.join(' ') || 'Support request');
-    await channel.send(`${message.author}, thanks for opening a ticket. Staff will be with you soon. Use ${textCommandPrefix}close when finished.`);
-    await message.reply(`Created ${channel}.`);
+  if (name === 'ticket' || name === 'ticket-create') {
+    const topicArgs = name === 'ticket' && args[0] === 'create' ? args.slice(1) : args;
+    const channel = await createTicketChannel({ guild: message.guild, user: message.author }, topicArgs.join(' ') || 'Support request');
+    await message.reply(`Ticket ready: ${channel}.`);
     return true;
   }
 
@@ -315,8 +354,17 @@ client.on('messageCreate', async (message) => {
 client.on('interactionCreate', async (interaction) => {
   if (interaction.isButton() && interaction.customId === 'create_ticket' && interaction.guild) {
     const channel = await createTicketChannel(interaction, 'Ticket panel request');
-    await channel.send(`${interaction.user}, thanks for opening a ticket. Staff will be with you soon. Use ${textCommandPrefix}close when finished.`);
-    await interaction.reply({ content: `Created ${channel}.`, ephemeral: true });
+    await interaction.reply({ content: `Ticket ready: ${channel}.`, ephemeral: true });
+    return;
+  }
+
+  if (interaction.isButton() && interaction.customId === 'close_ticket' && interaction.guild) {
+    if (!interaction.channel.name.startsWith('ticket-')) {
+      await interaction.reply({ content: 'This button can only be used in ticket channels.', ephemeral: true });
+      return;
+    }
+    await interaction.reply('Closing this ticket in 5 seconds.');
+    setTimeout(() => interaction.channel.delete('Ticket closed').catch(() => null), 5000);
     return;
   }
 
@@ -403,8 +451,7 @@ client.on('interactionCreate', async (interaction) => {
     if (commandName === 'ticket') {
       const topic = interaction.options.getString('topic') ?? 'Support request';
       const channel = await createTicketChannel(interaction, topic);
-      await channel.send(`${interaction.user}, thanks for opening a ticket. Staff will be with you soon. Use ${textCommandPrefix}close when finished.`);
-      await interaction.reply({ content: `Created ${channel}.`, ephemeral: true });
+      await interaction.reply({ content: `Ticket ready: ${channel}.`, ephemeral: true });
     }
 
     if (commandName === 'close') {
